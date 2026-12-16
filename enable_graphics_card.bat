@@ -10,5 +10,5 @@ if not exist .venv\Scripts\python.exe (
 .venv\Scripts\python.exe -m pip uninstall -y onnxruntime
 .venv\Scripts\python.exe -m pip install onnxruntime-directml
 echo.
-echo Done. Start SharpUp, and tick "Use the graphics card (experimental)" on the Video tab.
+echo Done. Start SharpUp, and tick "Use the graphics card (experimental)" in the SharpUp window.
 pause

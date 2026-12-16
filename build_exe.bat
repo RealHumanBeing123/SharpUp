@@ -16,7 +16,7 @@ if errorlevel 1 (
   exit /b 1
 )
 .venv\Scripts\python.exe -m PyInstaller --noconfirm --clean --windowed --name SharpUp ^
-  --add-data "sharpup\data;sharpup\data" --collect-all onnxruntime --collect-all av ^
+  --add-data "sharpup\data;sharpup\data" --collect-all onnxruntime ^
   --exclude-module pkg_resources run.py
 if errorlevel 1 (
   echo Build failed.

@@ -1,4 +1,4 @@
-"""The SharpUp window: a Photos tab and a Video tab."""
+"""The SharpUp window: pictures only."""
 import os
 import sys
 import threading
@@ -11,13 +11,12 @@ from PySide6.QtCore import QPointF, QSettings, QSize, Qt, QThread, QTimer, QUrl,
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGroupBox,
                                QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QProgressBar,
-                               QPushButton, QTabWidget, QVBoxLayout, QWidget)
+                               QPushButton, QVBoxLayout, QWidget)
 
-from . import __version__, cli, enlarge, models, paths, theme, video
+from . import __version__, cli, enlarge, models, paths, theme
 
 ORG = "SharpUp"
 PHOTO_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff", ".webp")
-VIDEO_EXTS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v", ".wmv", ".flv", ".mpg", ".mpeg", ".ts")
 SCALES = [("2 times bigger", 2.0), ("3 times bigger", 3.0), ("4 times bigger", 4.0)]
 
 
@@ -146,29 +145,6 @@ class PreviewWorker(QThread):
             self.ready.emit(self.before, None, str(e))
 
 
-class VideoWorker(QThread):
-    progress = Signal(int, int, object)
-    done = Signal(str, str)           # saved path ('' if none), message
-
-    def __init__(self, src, dst, scale, model, smooth, crf, seconds):
-        super().__init__()
-        self.args = (src, dst, scale, model, smooth, crf, seconds)
-        self._stop = False
-
-    def stop(self):
-        self._stop = True
-
-    def run(self):
-        src, dst, scale, model, smooth, crf, seconds = self.args
-        try:
-            n = video.process(src, dst, scale, model, smooth, crf, seconds, lambda d, t, e: self.progress.emit(d, t, e), lambda: self._stop)
-            self.done.emit(dst, f"{n} frames written.")
-        except enlarge.Cancelled:
-            self.done.emit("", "Stopped.")
-        except Exception as e:
-            self.done.emit("", f"{type(e).__name__}: {e}")
-
-
 def model_combo(settings, key):
     c = QComboBox()
     for m in models.present_enlargers():
@@ -222,6 +198,12 @@ class PhotoTab(QWidget):
         self.size_note = QLabel("")
         f.addRow("Result:", self.size_note)
         left.addWidget(box)
+        self.gpu = QCheckBox("Use the graphics card (experimental)")
+        self.gpu.setEnabled(models.available_gpu())
+        self.gpu.setChecked(models.available_gpu() and settings.value("gpu", False, bool))
+        self.gpu.setToolTip("Needs the 'onnxruntime-directml' package (see README). Falls back to the processor if it does not work.")
+        self.gpu.toggled.connect(lambda on: (settings.setValue("gpu", on), models.set_use_gpu(on)))
+        left.addWidget(self.gpu)
         lw = QWidget()
         lw.setLayout(left)
         lw.setMaximumWidth(380)
@@ -383,208 +365,6 @@ class PhotoTab(QWidget):
             QMessageBox.information(self, "Finished", msg)
 
 
-class VideoTab(QWidget):
-    def __init__(self, settings, status):
-        super().__init__()
-        self.settings, self.status = settings, status
-        self.src = None
-        self.info = None
-        self.worker = None
-        v = QVBoxLayout(self)
-        top = QHBoxLayout()
-        left = QVBoxLayout()
-        self.b_open = QPushButton("Choose a video…")
-        self.b_open.clicked.connect(self.open_dialog)
-        left.addWidget(self.b_open)
-        self.about = QLabel("No video chosen yet. You can also drop one here.")
-        self.about.setWordWrap(True)
-        left.addWidget(self.about)
-        box = QGroupBox("What to do")
-        f = QFormLayout(box)
-        self.scale = QComboBox()
-        self.scale.addItem("Keep the size", 1.0)
-        for t, s in SCALES:
-            self.scale.addItem(t, s)
-        self.scale.currentIndexChanged.connect(self.changed)
-        f.addRow("Size:", self.scale)
-        self.model = model_combo(settings, "video_model")
-        f.addRow("Kind of video:", self.model)
-        self.smooth = QComboBox()
-        self.smooth.currentIndexChanged.connect(self.changed)
-        f.addRow("Smoother motion:", self.smooth)
-        self.quality = QComboBox()
-        self.quality.addItem("High (bigger file)", 16)
-        self.quality.addItem("Good", 20)
-        self.quality.addItem("Small file", 24)
-        self.quality.setCurrentIndex(min(2, max(0, settings.value("video_q", 1, int))))
-        f.addRow("Quality:", self.quality)
-        self.trial = QCheckBox("Only do the first 3 seconds (to try the settings)")
-        self.trial.setChecked(True)
-        self.trial.toggled.connect(self.changed)
-        f.addRow(self.trial)
-        left.addWidget(box)
-        self.result = QLabel("")
-        self.result.setWordWrap(True)
-        left.addWidget(self.result)
-        self.gpu = QCheckBox("Use the graphics card (experimental)")
-        self.gpu.setEnabled(models.available_gpu())
-        self.gpu.setChecked(models.available_gpu() and settings.value("gpu", False, bool))
-        self.gpu.setToolTip("Needs the 'onnxruntime-directml' package (see README). Falls back to the processor if it does not work.")
-        self.gpu.toggled.connect(lambda on: (settings.setValue("gpu", on), models.set_use_gpu(on)))
-        left.addWidget(self.gpu)
-        left.addStretch(1)
-        lw = QWidget()
-        lw.setLayout(left)
-        lw.setMaximumWidth(380)
-        top.addWidget(lw)
-        right = QVBoxLayout()
-        self.cmp = CompareView()
-        right.addWidget(self.cmp, 1)
-        self.b_prev = QPushButton("Show a before / after picture from the video")
-        self.b_prev.clicked.connect(self.preview)
-        right.addWidget(self.b_prev)
-        top.addLayout(right, 1)
-        v.addLayout(top, 1)
-        row = QHBoxLayout()
-        self.b_go = QPushButton("Start…")
-        self.b_go.clicked.connect(self.start)
-        self.b_stop = QPushButton("Stop")
-        self.b_stop.clicked.connect(lambda: self.worker and self.worker.stop())
-        self.b_stop.setVisible(False)
-        self.bar = QProgressBar()
-        self.bar.setVisible(False)
-        row.addWidget(self.b_go)
-        row.addWidget(self.bar, 1)
-        row.addWidget(self.b_stop)
-        v.addLayout(row)
-        self.setAcceptDrops(True)
-        self.pw = None
-        self.changed()
-
-    def dragEnterEvent(self, e):
-        if e.mimeData().hasUrls():
-            e.acceptProposedAction()
-
-    def dropEvent(self, e):
-        for u in e.mimeData().urls():
-            self.load(u.toLocalFile())
-            break
-
-    def open_dialog(self):
-        exts = " ".join("*" + x for x in VIDEO_EXTS)
-        f, _ = QFileDialog.getOpenFileName(self, "Choose a video", self.settings.value("last_vdir", ""), f"Videos ({exts});;All files (*)")
-        if f:
-            self.settings.setValue("last_vdir", os.path.dirname(f))
-            self.load(f)
-
-    def load(self, f):
-        try:
-            self.info = video.probe(f)
-        except Exception as e:
-            QMessageBox.warning(self, "Cannot open this video", str(e))
-            return
-        self.src = f
-        i = self.info
-        self.about.setText(f"<b>{os.path.basename(f)}</b><br>{i.width} x {i.height}, {i.fps:.3g} pictures per second, {fmt_time(i.duration) if i.duration else 'length unknown'}" + (", has sound" if i.has_audio else ""))
-        self.smooth.blockSignals(True)
-        self.smooth.clear()
-        self.smooth.addItem("Keep as it is" if models.rife_present() else "Keep as it is (smoother motion needs the extra file, see README)", 1)
-        for k in (2, 3, 4):
-            if models.rife_present() and i.fps * k <= video.MAX_FPS + 1e-6:
-                self.smooth.addItem(f"{k} times as many pictures ({i.fps * k:.3g} per second)", k)
-        self.smooth.blockSignals(False)
-        self.changed()
-
-    def changed(self, *_):
-        self.settings.setValue("video_model", self.model.currentData())
-        ok = self.info is not None
-        self.b_go.setEnabled(ok and self.worker is None)
-        self.b_prev.setEnabled(ok)
-        if not ok:
-            self.result.setText("")
-            return
-        i = self.info
-        sc = self.scale.currentData()
-        ow, oh = video.output_size(i.width, i.height, sc)
-        k = self.smooth.currentData() or 1
-        secs = min(3.0, i.duration) if self.trial.isChecked() and i.duration else i.duration
-        frames = int(secs * i.fps) * k if secs else 0
-        self.result.setText(f"Result: {ow} x {oh}, {i.fps * k:.3g} pictures per second" + (f"<br>{frames} pictures to make. This computer makes the exact time known after a few pictures." if frames else ""))
-
-    def preview(self):
-        if not self.src or self.pw is not None:
-            return
-        try:
-            fr = video.sample_frame(self.src, min(1.0, (self.info.duration or 0) / 2))
-        except Exception as e:
-            QMessageBox.warning(self, "Preview", str(e))
-            return
-        h, w = fr.shape[:2]
-        c = min(240, h, w)
-        crop = np.ascontiguousarray(fr[(h - c) // 2:(h - c) // 2 + c, (w - c) // 2:(w - c) // 2 + c])
-        sc = self.scale.currentData() if self.scale.currentData() > 1 else 2.0
-        self.b_prev.setEnabled(False)
-        self.pw = PreviewWorker(crop, sc, self.model.currentData())
-        self.pw.ready.connect(self.preview_ready)
-        self.pw.finished.connect(lambda: (setattr(self, "pw", None), self.b_prev.setEnabled(True)))
-        self.pw.start()
-
-    def preview_ready(self, before, after, err):
-        if after is None:
-            QMessageBox.warning(self, "Preview", err)
-            return
-        self.cmp.set_images(cv2.resize(before, (after.shape[1], after.shape[0]), interpolation=cv2.INTER_CUBIC), after)
-
-    def start(self):
-        if not self.src:
-            return
-        sc, k = self.scale.currentData(), self.smooth.currentData() or 1
-        if sc == 1.0 and k == 1:
-            QMessageBox.information(self, "Nothing to do", "Choose a bigger size and/or smoother motion first.")
-            return
-        base = os.path.splitext(os.path.basename(self.src))[0] + "_sharpup" + ("_try" if self.trial.isChecked() else "") + ".mp4"
-        start_dir = os.path.join(self.settings.value("last_vout", os.path.dirname(self.src)), base)
-        dst, _ = QFileDialog.getSaveFileName(self, "Save the new video as", start_dir, "MP4 video (*.mp4)")
-        if not dst:
-            return
-        if not dst.lower().endswith(".mp4"):
-            dst += ".mp4"
-        if os.path.abspath(dst) == os.path.abspath(self.src):
-            QMessageBox.warning(self, "Choose another name", "That would overwrite the original video.")
-            return
-        self.settings.setValue("last_vout", os.path.dirname(dst))
-        self.settings.setValue("video_q", self.quality.currentIndex())
-        self.worker = VideoWorker(self.src, dst, sc, self.model.currentData(), k, self.quality.currentData(), 3.0 if self.trial.isChecked() else None)
-        self.worker.progress.connect(self.on_progress)
-        self.worker.done.connect(self.on_done)
-        self.bar.setRange(0, 1000)
-        self.bar.setValue(0)
-        self.bar.setVisible(True)
-        self.b_stop.setVisible(True)
-        self.b_go.setEnabled(False)
-        self.worker.start()
-
-    def on_progress(self, done, total, eta):
-        self.bar.setValue(int(done / max(1, total) * 1000))
-        self.status.setText(f"{done} of {total} pictures. About {fmt_time(eta)} left.")
-
-    def on_done(self, path, msg):
-        w, self.worker = self.worker, None
-        if w:
-            w.wait()
-        self.bar.setVisible(False)
-        self.b_stop.setVisible(False)
-        self.changed()
-        if path:
-            self.status.setText(f"Saved: {path}")
-            r = QMessageBox.information(self, "Finished", f"Saved:\n{path}\n\n{msg}")
-            QDesktopServices.openUrl(QUrl.fromLocalFile(os.path.dirname(path)))
-        else:
-            self.status.setText(msg)
-            if msg != "Stopped.":
-                QMessageBox.warning(self, "Could not finish", msg)
-
-
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -595,16 +375,12 @@ class MainWindow(QMainWindow):
         root = QWidget()
         v = QVBoxLayout(root)
         self.status = QLabel("Ready.")
-        self.tabs = QTabWidget()
         self.photos = PhotoTab(self.settings, self.status)
-        self.videos = VideoTab(self.settings, self.status)
-        self.tabs.addTab(self.photos, "Pictures")
-        self.tabs.addTab(self.videos, "Video")
-        v.addWidget(self.tabs, 1)
+        v.addWidget(self.photos, 1)
         v.addWidget(self.status)
         self.setCentralWidget(root)
         m = self.menuBar().addMenu("&File")
-        for t, fn in (("Add pictures…", self.photos.add_dialog), ("Choose a video…", self.videos.open_dialog)):
+        for t, fn in (("Add pictures…", self.photos.add_dialog),):
             a = QAction(t, self)
             a.triggered.connect(fn)
             m.addAction(a)
@@ -622,11 +398,11 @@ class MainWindow(QMainWindow):
         h.addAction(a)
 
     def about(self):
-        QMessageBox.information(self, "About SharpUp", f"SharpUp {__version__}\n\nMakes pictures and videos bigger and sharper, and videos smoother.\nEverything runs on your computer; nothing is uploaded.\n\n" +
-                                "\n".join(m.licence for m in models.ENLARGERS[:1]) + "\n" + models.RIFE_LICENCE)
+        QMessageBox.information(self, "About SharpUp", f"SharpUp {__version__}\n\nMakes pictures bigger and sharper.\nEverything runs on your computer; nothing is uploaded.\n\n" +
+                                "\n".join(m.licence for m in models.ENLARGERS))
 
     def closeEvent(self, e):
-        for w in (self.photos.worker, self.videos.worker, self.photos.pworker, self.videos.pw):
+        for w in (self.photos.worker, self.photos.pworker):
             if w is not None:
                 if hasattr(w, "stop"):
                     w.stop()

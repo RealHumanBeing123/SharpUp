@@ -8,11 +8,11 @@ from sharpup import enlarge, models
 
 
 def test_every_model_file_is_there_and_gives_4x():
-    assert len(models.present_enlargers()) == len(models.ENLARGERS) and models.rife_present()
-    for m in models.ENLARGERS:
+    keys = [m.key for m in models.present_enlargers()]
+    assert "general" in keys and "anime-fast" in keys      # "anime-best" comes in an optional extra zip
+    for m in models.present_enlargers():
         out = models.run_enlarger(m.key, np.random.rand(3, 24, 32).astype(np.float32))
         assert out.shape == (3, 96, 128), m.key
-    assert models.rife_session() is not None
 
 
 @pytest.mark.parametrize("scale", [1.5, 2, 3, 4])
@@ -98,9 +98,7 @@ def test_save_formats(tmp_path, ext):
 def test_missing_model_gives_a_helpful_message(monkeypatch, tmp_path):
     monkeypatch.setattr(models, "DATA", tmp_path)
     models._cache.clear()
-    assert models.present_enlargers() == [] and not models.rife_present()
-    with pytest.raises(FileNotFoundError, match="SharpUp_extra_smoother.zip"):
-        models.rife_session()
+    assert models.present_enlargers() == []
     with pytest.raises(FileNotFoundError, match="SharpUp_extra_cartoon_best.zip"):
         models.enlarger_session("anime-best")
     models._cache.clear()
