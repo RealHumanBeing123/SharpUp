@@ -10,6 +10,9 @@ Online services do this for a monthly fee. SharpUp is free and offline.
 - Three AI models: *balanced* (photos, screenshots), *cartoons - fast*, *cartoons - best*.
 - A before / after slider shows a piece of your own picture, so you can see what you get before starting. Pictures with see-through parts (PNG) keep them. Saves PNG, JPG or WebP.
 
+<img width="1920" height="1052" alt="su1" src="https://github.com/user-attachments/assets/91a5ccc5-d22c-4840-8a41-4b341dff3266" />
+Note: Just like with videos, if the desired upscaled resolution is too much of a difference like 240p to 4k or 360p to 1080p then the final image will not look good. It will try to make it look good, but ultimately the difference between the original and finished product will determine how it looks. Take this image for example, the JEEP logo was already low quality as was the rim on the wheel so it cannot make that look any better. 
+
 ## Install (Windows)
 
 1. Download this folder and unzip it.
